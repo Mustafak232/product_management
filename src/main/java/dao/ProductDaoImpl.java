@@ -1,5 +1,12 @@
 package dao;
 
+// Logging system
+// log.warn()
+// log.error()
+// log.info();
+
+// slf4j // logback
+
 import config.DataSourceProvider;
 import model.Product;
 
@@ -60,7 +67,9 @@ public class ProductDaoImpl implements ProductDao{
             return  product;
 
         } catch (SQLException e){
+            System.out.println("Error inserting product"+e.getMessage());
             throw new RuntimeException(e);
+
         }
 
     }
@@ -93,38 +102,41 @@ public class ProductDaoImpl implements ProductDao{
     @Override
     public Optional<Product> findById(Long id) {
 
-        final String sql = "SELECT * FROM product WHERE id = ?";
+        final String sql = "SELECT * FROM products WHERE id = ?";
        try (Connection conn = dataSourceProvider.getConnection();
        PreparedStatement ps = conn.prepareStatement(sql)){
            ps.setLong(1, id);
 
            try(ResultSet rs = ps.executeQuery()){
                if(rs.next()){
-                   return Optional.of(new Product());
+                   return Optional.of(mapRowToProduct(rs));
                }
                return Optional.empty();
            }
        }catch (SQLException e){
-           throw new RuntimeException("Error finding product by id" + id,e);
+           throw new RuntimeException("Error finding product by id " + id,e);
        }
 
     }
 
     @Override
     public Optional<Product> findBySku(String sku) {
-        final String sql = "SELECT * FROM product WHERE sku = ?";
+        final String sql = "SELECT * FROM products WHERE sku = ?";
 
       try (Connection conn = dataSourceProvider.getConnection();
       PreparedStatement ps = conn.prepareStatement(sql)){
           ps.setString(1,sku);
           try(ResultSet rs = ps.executeQuery()){
               if(rs.next()){
-                  return Optional.of(new Product());
+                  return Optional.of(mapRowToProduct(rs));
               }
               return Optional.empty();
           }
       } catch (SQLException e) {
-          throw new RuntimeException("Error finding product by sku" + sku,e);
+          throw new RuntimeException(
+                  "Error finding product by sku " + sku + ": " + e.getMessage()
+                          + " (SQLState " + e.getSQLState() + ")",
+                  e);
       }
     }
 
@@ -146,7 +158,7 @@ public class ProductDaoImpl implements ProductDao{
     @Override
     public boolean deleteById(Long id) {
 
-        final String sql = "DELETE FROM product WHERE id = ?";
+        final String sql = "DELETE FROM products WHERE id = ?";
 
 
         try(Connection conn = dataSourceProvider.getConnection();
@@ -156,7 +168,7 @@ public class ProductDaoImpl implements ProductDao{
             return ps.executeUpdate() > 0; //
 
         }catch (SQLException e){
-            throw new RuntimeException("Failed to delete product by id" + id,e);
+            throw new RuntimeException("Failed to delete product by id " + id,e);
         }
     }
 

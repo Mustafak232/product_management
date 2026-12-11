@@ -28,6 +28,14 @@ public class Product {
         this.updatedAt = updatedAt;
     }
 
+    public Product(String sku, String name, String category, BigDecimal price, Integer quantity) {
+        this.sku = sku;
+        this.name = name;
+        this.category = category;
+        this.price = price;
+        this.quantity = quantity;
+    }
+
     public Long getId() {
         return id;
     }
