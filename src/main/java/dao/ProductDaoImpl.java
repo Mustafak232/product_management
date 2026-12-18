@@ -1,12 +1,5 @@
 package dao;
 
-// Logging system
-// log.warn()
-// log.error()
-// log.info();
-
-// slf4j // logback
-
 import config.DataSourceProvider;
 import model.Product;
 
@@ -16,183 +9,140 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 
-public class ProductDaoImpl implements ProductDao{
+public class ProductDaoImpl implements ProductDao {
+    private static final String INSERT = """
+            INSERT INTO products (sku, name, category, price, quantity, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+            """;
+    private final DataSourceProvider db;
 
-    private final DataSourceProvider dataSourceProvider;
+    public ProductDaoImpl(DataSourceProvider db) {
+        this.db = db;
+    }
 
-    public ProductDaoImpl(DataSourceProvider dataSourceProvider) {
-        this.dataSourceProvider = dataSourceProvider;
+    private static void bind(PreparedStatement ps, Product product) throws SQLException {
+        ps.setString(1, product.getSku());
+        ps.setString(2, product.getName());
+        ps.setString(3, product.getCategory());
+        ps.setBigDecimal(4, product.getPrice());
+        ps.setInt(5, product.getQuantity());
+    }
+
+    private static IllegalStateException failure(SQLException ex) {
+        String message = "23505".equals(ex.getSQLState()) ? "SKU already exists."
+                : "Database error (" + ex.getSQLState() + "). Check connection and schema.";
+        return new IllegalStateException(message, ex);
     }
 
     @Override
     public Product create(Product product) {
-        // INSERT INTO products (sku,name,category,price, quantity, created_at, update_at)
-        // values ("abc12","book","textbook", 200.11, 25, 2026/11/6 3:00:16, 2026/12/8 4:00)
-        // (?,?,?,?,?,?,?)
-
-        final String sql = """
-                INSERT INTO products (sku, name, category, price,
-                quantity, created_at, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
-                """;
-
-        try(Connection conn = dataSourceProvider.getConnection();
-            PreparedStatement ps = conn.prepareStatement(sql)){
-
-            LocalDateTime now = LocalDateTime.now();
-            product.setCreatedAt(now);
-            product.setUpdatedAt(now);
-            ps.setString(1,product.getSku());
-            ps.setString(2,product.getName());
-            ps.setString(3,product.getCategory());
-            ps.setBigDecimal(4,product.getPrice());
-            ps.setInt(5,product.getQuantity());
-            ps.setTimestamp(6, Timestamp.valueOf(now));
-            ps.setTimestamp(7, Timestamp.valueOf(now));
-
-            int affectedRows =    ps.executeUpdate();
-
-            if(affectedRows == 0){
-                throw new RuntimeException("Error inserting product");
+        try (var conn = db.getConnection();
+             var ps = conn.prepareStatement(INSERT, new String[]{"id", "created_at", "updated_at"})) {
+            bind(ps, product);
+            ps.executeUpdate();
+            try (var keys = ps.getGeneratedKeys()) {
+                if (!keys.next()) throw new SQLException("Missing generated ID");
+                product.setId(keys.getLong(1));
+                product.setCreatedAt(keys.getObject(2, LocalDateTime.class));
+                product.setUpdatedAt(keys.getObject(3, LocalDateTime.class));
+                return product;
             }
-
-            try (ResultSet generatedKeys = ps.getGeneratedKeys()){
-                if (generatedKeys.next()) {
-           product.setId(generatedKeys.getLong(1));
-                } else  {
-                    throw new RuntimeException("Error retrieving id for product");
-                }
-            }
-
-            return  product;
-
-        } catch (SQLException e){
-            System.out.println("Error inserting product"+e.getMessage());
-            throw new RuntimeException(e);
-
+        } catch (SQLException ex) {
+            throw failure(ex);
         }
+    }
 
+    @Override
+    public void batchInsert(List<Product> products, Connection connection) {
+        try (var ps = connection.prepareStatement(INSERT)) {
+            for (Product product : products) {
+                bind(ps, product);
+                ps.addBatch();
+            }
+            ps.executeBatch();
+        } catch (SQLException ex) {
+            throw failure(ex);
+        }
+    }
+
+    private List<Product> query(String sql, Object... parameters) {
+        try (var conn = db.getConnection(); var ps = conn.prepareStatement(sql)) {
+            for (int i = 0; i < parameters.length; i++) {
+                ps.setObject(i + 1, parameters[i]);
+            }
+            try (var rs = ps.executeQuery()) {
+                List<Product> products = new ArrayList<>();
+                while (rs.next()) {
+                    products.add(new Product(rs.getLong("id"), rs.getString("sku"),
+                            rs.getString("name"), rs.getString("category"), rs.getBigDecimal("price"),
+                            rs.getInt("quantity"), rs.getObject("created_at", LocalDateTime.class),
+                            rs.getObject("updated_at", LocalDateTime.class)));
+                }
+                return products;
+            }
+        } catch (SQLException ex) {
+            throw failure(ex);
+        }
     }
 
     @Override
     public List<Product> findAll() {
-        final String sql = "SELECT * FROM products ORDER BY id ASC";
-
-        List<Product> productList = new ArrayList<>();
-
-
-
-        try (Connection conn = dataSourceProvider.getConnection();
-             PreparedStatement ps = conn.prepareStatement(sql);
-             ResultSet rs = ps.executeQuery()){
-
-            while (rs.next()) {
-                productList.add(mapRowToProduct(rs));
-            }
-
-            return productList;
-
-        }
-        catch (SQLException e){
-            throw new RuntimeException("Failed to fetch all products ",e);
-        }
-
+        return query("SELECT * FROM products ORDER BY id");
     }
 
     @Override
     public Optional<Product> findById(Long id) {
-
-        final String sql = "SELECT * FROM products WHERE id = ?";
-       try (Connection conn = dataSourceProvider.getConnection();
-       PreparedStatement ps = conn.prepareStatement(sql)){
-           ps.setLong(1, id);
-
-           try(ResultSet rs = ps.executeQuery()){
-               if(rs.next()){
-                   return Optional.of(mapRowToProduct(rs));
-               }
-               return Optional.empty();
-           }
-       }catch (SQLException e){
-           throw new RuntimeException("Error finding product by id " + id,e);
-       }
-
+        return query("SELECT * FROM products WHERE id = ?", id).stream().findFirst();
     }
 
     @Override
     public Optional<Product> findBySku(String sku) {
-        final String sql = "SELECT * FROM products WHERE sku = ?";
-
-      try (Connection conn = dataSourceProvider.getConnection();
-      PreparedStatement ps = conn.prepareStatement(sql)){
-          ps.setString(1,sku);
-          try(ResultSet rs = ps.executeQuery()){
-              if(rs.next()){
-                  return Optional.of(mapRowToProduct(rs));
-              }
-              return Optional.empty();
-          }
-      } catch (SQLException e) {
-          throw new RuntimeException(
-                  "Error finding product by sku " + sku + ": " + e.getMessage()
-                          + " (SQLState " + e.getSQLState() + ")",
-                  e);
-      }
+        return query("SELECT * FROM products WHERE sku = ?", sku).stream().findFirst();
     }
 
     @Override
     public List<Product> findByCategory(String category) {
-        return List.of();
+        return query("SELECT * FROM products WHERE lower(category) = lower(?) ORDER BY id", category);
     }
 
     @Override
     public List<Product> searchByName(String keyword) {
-        return List.of();
+        return query("SELECT * FROM products WHERE position(lower(?) in lower(name)) > 0 ORDER BY id", keyword);
     }
 
     @Override
     public boolean update(Product product) {
-        return false;
+        String sql = """
+                UPDATE products SET sku=?, name=?, category=?, price=?, quantity=?, updated_at=CURRENT_TIMESTAMP
+                WHERE id=?
+                """;
+        try (var conn = db.getConnection(); var ps = conn.prepareStatement(sql)) {
+            bind(ps, product);
+            ps.setLong(6, product.getId());
+            return ps.executeUpdate() == 1;
+        } catch (SQLException ex) {
+            throw failure(ex);
+        }
     }
 
     @Override
     public boolean deleteById(Long id) {
-
-        final String sql = "DELETE FROM products WHERE id = ?";
-
-
-        try(Connection conn = dataSourceProvider.getConnection();
-        PreparedStatement ps = conn.prepareStatement(sql)){
+        try (var conn = db.getConnection(); var ps = conn.prepareStatement("DELETE FROM products WHERE id=?")) {
             ps.setLong(1, id);
-
-            return ps.executeUpdate() > 0; //
-
-        }catch (SQLException e){
-            throw new RuntimeException("Failed to delete product by id " + id,e);
+            return ps.executeUpdate() == 1;
+        } catch (SQLException ex) {
+            throw failure(ex);
         }
     }
 
     @Override
     public long count() {
-        return 0;
-    }
-
-    @Override
-    public void batchInsert(List<Product> products, Connection connection) {
-
-    }
-
-    private Product mapRowToProduct(ResultSet rs ) throws SQLException {
-        Timestamp createdAt = rs.getTimestamp("created_at");
-        Timestamp updatedAt = rs.getTimestamp("updated_at");
-
-        return new  Product(rs.getLong("id"),
-                rs.getString("sku"),
-                rs.getString("name"),
-                rs.getString("category"),
-                rs.getBigDecimal("price"),
-                rs.getInt("quantity"),
-                createdAt != null ? createdAt.toLocalDateTime() : null,
-                updatedAt != null ? updatedAt.toLocalDateTime() : null);
+        try (var conn = db.getConnection(); var ps = conn.prepareStatement("SELECT count(*) FROM products");
+             var rs = ps.executeQuery()) {
+            rs.next();
+            return rs.getLong(1);
+        } catch (SQLException ex) {
+            throw failure(ex);
+        }
     }
 }
